@@ -83,28 +83,30 @@ class ToolGateway:
 def make_server(kind: str):
     """Construct an official MCP SDK v2 server exposing only a data domain."""
     from mcp.server import MCPServer
+    from mcp.types import ToolAnnotations
     reader = DirectFileReader()
     server = MCPServer(f"WarRoom {kind} tools", instructions="Synthetic incident data only; all tools are read-only.")
+    read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
     if kind == "logs":
-        @server.tool()
+        @server.tool(annotations=read_only)
         def search_logs(scenario: str, service: str | None = None, start: str | None = None, end: str | None = None, level: str | None = None, query: str | None = None, limit: int = 200) -> dict:
             """Search synthetic logs and return bounded rows with log IDs."""
             return reader.search_logs(scenario, service, start, end, level, query, limit)
-        @server.tool()
+        @server.tool(annotations=read_only)
         def get_log_window(scenario: str, service: str, start: str | None = None, end: str | None = None, limit: int = 200) -> dict:
             """Get a bounded window of synthetic service logs."""
             return reader.get_log_window(scenario, service, start, end, limit)
     elif kind == "metrics":
-        @server.tool()
+        @server.tool(annotations=read_only)
         def get_metric(scenario: str, service: str, name: str, start: str | None = None, end: str | None = None) -> dict:
             """Get synthetic metric points with stable metric IDs."""
             return reader.get_metric(scenario, service, name, start, end)
     elif kind == "deploys":
-        @server.tool()
+        @server.tool(annotations=read_only)
         def list_deploys(scenario: str, service: str, since: str | None = None) -> dict:
             """List synthetic deploy history for a service."""
             return reader.list_deploys(scenario, service, since)
-        @server.tool()
+        @server.tool(annotations=read_only)
         def get_deploy_diff(scenario: str, version: str) -> dict:
             """Get a synthetic config diff for one deploy version."""
             return reader.get_deploy_diff(scenario, version)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import uuid
@@ -22,7 +23,9 @@ def generate(scenario: str, count: int = 10_000, seed: int = 42, out: Path | Non
     if not 10_000 <= count <= 50_000:
         raise ValueError("count must be between 10000 and 50000")
     spec = SCENARIOS[scenario]
-    rng = random.Random(seed)
+    # Each scenario gets an independent stream, but remains reproducible for a seed.
+    scenario_seed = int.from_bytes(hashlib.sha256(f"{scenario}:{seed}".encode()).digest()[:8], "big")
+    rng = random.Random(scenario_seed)
     output = out or ROOT / "data" / "generated" / scenario
     output.mkdir(parents=True, exist_ok=True)
     end = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
@@ -36,24 +39,36 @@ def generate(scenario: str, count: int = 10_000, seed: int = 42, out: Path | Non
     level, message, cause = templates[scenario]
     # S4 has a much louder harmless ERROR cluster that should mislead naive ranking.
     cause_count = max(120, count // (3 if scenario != "S4" else 12))
-    with (output / "logs.jsonl").open("w", encoding="utf-8") as f:
-        for i in range(count):
-            ts = start + (end - start) * (i / max(1, count - 1))
-            service = spec["service"] if rng.random() < 0.78 else rng.choice(["checkout", "payments", "inventory"])
-            if scenario == "S4" and cause_count <= i < count * 0.48:
-                msg = f"ERROR harmless cache refresh rejected key=cache-{rng.randrange(100000, 999999)}; retry scheduled"
-                log_level = "ERROR"
-            elif i < cause_count:
-                msg = message.format(id=rng.randrange(100, 999), n=rng.randrange(95, 1100))
-                log_level = level
+    generated_logs = []
+    deploy_time = end - timedelta(minutes=35)
+    for i in range(count):
+        is_cause = i < cause_count
+        is_misleading = scenario == "S4" and cause_count <= i < count * 0.48
+        # Failures begin after the synthetic deploy; background traffic spans the hour.
+        low, high = (deploy_time, end) if is_cause or is_misleading else (start, end)
+        ts = low + timedelta(microseconds=rng.randrange(max(1, int((high - low).total_seconds() * 1_000_000))))
+        service = spec["service"] if rng.random() < 0.78 else rng.choice(["checkout", "payments", "inventory"])
+        if is_misleading:
+            msg = f"ERROR harmless cache refresh rejected key=cache-{rng.randrange(100000, 999999)}; retry scheduled"
+            log_level = "ERROR"
+        elif is_cause:
+            if scenario == "S2":
+                msg = f"connection pool exhausted: in_use=100 limit=100 waiting={rng.randrange(1, 26)}"
             else:
-                msg = rng.choice(["retrying request after transient timeout", "health check completed", "deprecated field ignored", "cache refresh completed", "request completed trace={id}"])
-                if msg.startswith("request completed"):
-                    msg = msg.format(id=rng.randrange(100000, 999999))
-                log_level = "WARN" if "deprecated" in msg else "INFO"
-            row = {"timestamp": ts.isoformat(), "service": service, "level": log_level,
-                   "trace_id": str(uuid.UUID(int=rng.getrandbits(128))), "message": msg,
-                   "deploy_version": spec["deploy"] if ts > end - timedelta(minutes=35) else "previous"}
+                msg = message.format(id=rng.randrange(100, 999), n=rng.randrange(95, 1100))
+            log_level = level
+        else:
+            msg = rng.choice(["retrying request after transient timeout", "health check completed", "deprecated field ignored", "cache refresh completed", "request completed trace={id}"])
+            if msg.startswith("request completed"):
+                msg = msg.format(id=rng.randrange(100000, 999999))
+            log_level = "WARN" if "deprecated" in msg else "INFO"
+        row = {"timestamp": ts.isoformat(), "service": service, "level": log_level,
+               "trace_id": str(uuid.UUID(int=rng.getrandbits(128))), "message": msg,
+               "deploy_version": spec["deploy"] if ts > deploy_time else "previous"}
+        generated_logs.append(row)
+    generated_logs.sort(key=lambda row: row["timestamp"])
+    with (output / "logs.jsonl").open("w", encoding="utf-8") as f:
+        for row in generated_logs:
             f.write(json.dumps(row, separators=(",", ":")) + "\n")
     metrics = []
     for minute in range(60):
