@@ -52,7 +52,8 @@ class DirectFileReader:
                    end: str | None = None) -> dict[str, Any]:
         rows = [r for r in _rows(_incident_dir(scenario) / "metrics.json") if r["service"] == service and
                 name in r and (not start or r["timestamp"] >= start) and (not end or r["timestamp"] <= end)]
-        return {"metric": name, "count": len(rows), "points": [{"metric_id": r["metric_id"], "timestamp": r["timestamp"], "value": r[name]} for r in rows[:120] + rows[-120:] if rows]}
+        points = rows if len(rows) <= 240 else rows[:120] + rows[-120:]
+        return {"metric": name, "count": len(rows), "points": [{"metric_id": r["metric_id"], "timestamp": r["timestamp"], "value": r[name]} for r in points]}
 
     def list_deploys(self, scenario: str, service: str, since: str | None = None) -> dict[str, Any]:
         rows = [r for r in _rows(_incident_dir(scenario) / "deploys.json") if r["service"] == service and (not since or r["timestamp"] >= since)]
