@@ -1,4 +1,5 @@
 from data_tools import make_server
+from run_server import run
 
 if __name__ == "__main__":
-    make_server("metrics").run()
+    run(make_server("metrics"))
